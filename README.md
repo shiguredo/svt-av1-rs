@@ -18,7 +18,7 @@ Please read <https://github.com/shiguredo/oss> before use.
 
 ## shiguredo_svt_av1 について
 
-[SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1) を利用した AV1 エンコーダーの Rust バインディングです。
+[SVT-AV1](https://github.com/AOMediaCodec/SVT-AV1) を利用した AV1 エンコーダーの Rust バインディングです。
 
 ## 特徴
 
@@ -59,7 +59,9 @@ Please read <https://github.com/shiguredo/oss> before use.
 
 ### ソースビルド時の追加要件
 
-- Git
+- GitHub CLI (2.20 以降)
+  - GitHub Releases から SVT-AV1 のソースアーカイブを取得するために必要です
+  - <https://github.com/cli/cli#installation> を参照してインストールしてください
 - C コンパイラ (`build-essential` 等)
 - NASM (SVT-AV1 のアセンブリ最適化に必要)
 
@@ -213,7 +215,7 @@ while let Some(frame) = encoder.next_frame()? {
 |---|---|---|
 | `tile_columns` | `Option<NonZeroUsize>` | タイル列数の log2 値 (0=分割なし, 1=2 分割, 0-4)。`None` は分割なし |
 | `tile_rows` | `Option<NonZeroUsize>` | タイル行数の log2 値 (0=分割なし, 1=2 分割, 0-6)。`None` は分割なし |
-| `level_of_parallelism` | `Option<u32>` | 並列化レベル |
+| `level_of_parallelism` | `Option<u32>` | 並列化レベル (0=コア数から自動, 1-6) |
 
 #### カラー情報
 
@@ -247,7 +249,7 @@ while let Some(frame) = encoder.next_frame()? {
 | フィールド | 型 | 説明 |
 |---|---|---|
 | `enable_dlf_flag` | `Option<u8>` | デブロッキングループフィルター (0=無効, 1=有効, 2=高精度) |
-| `cdef_level` | `Option<i32>` | CDEF レベル (-1=自動, 0=無効, 1-4=レベル) |
+| `cdef_level` | `Option<i32>` | CDEF レベル (-1=自動, 0=無効, 1-10=探索レベル) |
 | `enable_restoration_filtering` | `Option<i32>` | リストレーションフィルタリング (-1=自動, 0=無効, 1=有効) |
 | `enable_tf` | `Option<u8>` | テンポラルフィルター (0=無効, 1=有効, 2=適応的) |
 | `tf_strength` | `Option<u8>` | テンポラルフィルター強度 |
@@ -258,7 +260,7 @@ while let Some(frame) = encoder.next_frame()? {
 
 | フィールド | 型 | 説明 |
 |---|---|---|
-| `fast_decode` | `Option<u8>` | デコーダー速度最適化 (0-2) |
+| `fast_decode` | `Option<u8>` | デコーダー速度最適化 (0=無効, 1=中程度, 2=最大。3 は `ENABLE_FAST_DECODE_3` ビルドのみ) |
 | `screen_content_mode` | `Option<u8>` | スクリーンコンテンツモード (0-3) |
 | `rtc` | `Option<bool>` | RTC モード |
 | `lossless` | `Option<bool>` | ロスレスエンコード |
@@ -278,7 +280,7 @@ while let Some(frame) = encoder.next_frame()? {
 | `superres_qthres` | `Option<u8>` | QThreshold モードの閾値 |
 | `superres_kf_qthres` | `Option<u8>` | キーフレーム用 QThreshold |
 | `superres_auto_search_type` | `Option<u8>` | 自動検索タイプ |
-| `resize_mode` | `Option<u8>` | リサイズモード (0-3) |
+| `resize_mode` | `Option<u8>` | リサイズモード (0=無効, 1=固定, 2=ランダム, 3=動的, 4=イベントによるランダムアクセス) |
 | `resize_denom` | `Option<u8>` | リサイズ分母 (8-16) |
 | `resize_kf_denom` | `Option<u8>` | キーフレーム用リサイズ分母 (8-16) |
 
@@ -345,7 +347,7 @@ while let Some(frame) = encoder.next_frame()? {
 
 ## SVT-AV1 ライセンス
 
-<https://gitlab.com/AOMediaCodec/SVT-AV1/-/blob/master/LICENSE.md>
+<https://github.com/AOMediaCodec/SVT-AV1/blob/main/LICENSE.md>
 
 ```text
 BSD 3-Clause Clear License

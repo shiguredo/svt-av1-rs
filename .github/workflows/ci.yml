@@ -35,6 +35,9 @@ jobs:
           - os: windows-2025-vs2026
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # source-build で SVT-AV1 のソースを取得する際の API レート制限を避ける
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

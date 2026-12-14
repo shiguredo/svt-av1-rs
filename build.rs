@@ -27,7 +27,7 @@ fn main() {
     let output_bindings_path = out_dir.join("bindings.rs");
 
     // 各種メタデータを書き込む
-    let (git_url, version) = get_git_url_and_version();
+    let (source_url, version) = get_source_url_and_version();
     std::fs::write(
         output_metadata_path,
         format!(
@@ -35,7 +35,7 @@ fn main() {
                 "pub const BUILD_METADATA_REPOSITORY: &str={:?};\n",
                 "pub const BUILD_METADATA_VERSION: &str={:?};\n",
             ),
-            git_url, version
+            source_url, version
         ),
     )
     .expect("failed to write metadata file");
@@ -141,10 +141,8 @@ fn build_from_source(out_dir: &Path, output_bindings_path: &Path, version: &str)
     let _ = std::fs::remove_dir_all(&out_build_dir);
     std::fs::create_dir(&out_build_dir).expect("failed to create build directory");
 
-    // git clone でソースを取得する
-    let (git_url, _) = get_git_url_and_version();
-    let src_dir = out_build_dir.join(LIB_NAME);
-    git_clone(&git_url, version, &src_dir);
+    // GitHub のリリースアーカイブからソースを取得する
+    let src_dir = download_source(&out_build_dir, version);
 
     let input_header_path = src_dir.join("Source/API/EbSvtAv1Enc.h");
 
@@ -169,24 +167,82 @@ fn build_from_source(out_dir: &Path, output_bindings_path: &Path, version: &str)
     dst.join("lib")
 }
 
-// git clone でソースを取得する
-fn git_clone(url: &str, version: &str, dest: &Path) {
-    println!("Cloning {LIB_NAME} {version} from {url}");
+// GitHub のリリースに添付されたソースアーカイブを取得して展開する
+fn download_source(out_build_dir: &Path, version: &str) -> PathBuf {
+    let (url, _) = get_source_url_and_version();
+    let repository = github_repository_from_url(&url);
+    let archive_path = out_build_dir.join(format!("{LIB_NAME}-{version}.tar.gz"));
 
-    let success = Command::new("git")
-        .arg("clone")
-        .arg("--depth")
-        .arg("1")
-        .arg("--branch")
+    println!("Downloading {LIB_NAME} {version} source from https://github.com/{repository}");
+
+    // SVT-AV1 は GitHub Releases のソースアーカイブとしてソースを配布しているため、
+    // GitHub CLI でタグに対応するソースアーカイブを取得する
+    let status = Command::new("gh")
+        .arg("release")
+        .arg("download")
         .arg(version)
-        .arg(url)
-        .arg(dest)
+        .arg("--repo")
+        .arg(repository)
+        .arg("--archive")
+        .arg("tar.gz")
+        .arg("--output")
+        .arg(&archive_path)
+        .arg("--clobber")
         .status()
-        .is_ok_and(|status| status.success());
+        .unwrap_or_else(|e| {
+            panic!("failed to run `gh`; install GitHub CLI (>= 2.20) to build {LIB_NAME} from source: {e}")
+        });
 
-    if !success {
-        panic!("failed to clone {LIB_NAME} from {url}");
+    if !status.success() {
+        panic!(
+            "failed to download {LIB_NAME} {version} source from https://github.com/{repository}; check that GitHub CLI (>= 2.20) is installed and the network is reachable"
+        );
     }
+
+    extract_tar_gz(&archive_path, out_build_dir);
+    let _ = std::fs::remove_file(&archive_path);
+
+    // 展開してできたトップレベルディレクトリがソースツリーになる
+    let src_dir = find_extracted_source_dir(out_build_dir);
+    if !src_dir.join("Source/API/EbSvtAv1Enc.h").is_file() {
+        panic!(
+            "{} does not contain the {LIB_NAME} source tree",
+            src_dir.display()
+        );
+    }
+
+    println!("Using {LIB_NAME} source at {}", src_dir.display());
+
+    src_dir
+}
+
+// GitHub のリポジトリ URL から "owner/repo" 形式のリポジトリ名を取り出す
+fn github_repository_from_url(url: &str) -> &str {
+    url.strip_prefix("https://github.com/")
+        .unwrap_or_else(|| panic!("not a GitHub repository URL: {url}"))
+        .trim_end_matches('/')
+}
+
+// 展開先の直下にある唯一のディレクトリをソースツリーとして返す
+fn find_extracted_source_dir(dir: &Path) -> PathBuf {
+    let mut entries = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir());
+
+    let src_dir = entries
+        .next()
+        .unwrap_or_else(|| panic!("no extracted source directory found in {}", dir.display()));
+
+    if entries.next().is_some() {
+        panic!(
+            "multiple extracted source directories found in {}",
+            dir.display()
+        );
+    }
+
+    src_dir
 }
 
 // curl でファイルをダウンロードする
@@ -332,8 +388,8 @@ fn get_metadata() -> shiguredo_toml::Value {
     )
 }
 
-// Cargo.toml から依存ライブラリの Git URL とバージョンタグを取得する
-fn get_git_url_and_version() -> (String, String) {
+// Cargo.toml から依存ライブラリのソース URL とバージョンタグを取得する
+fn get_source_url_and_version() -> (String, String) {
     let cargo_toml = get_metadata();
     if let Some((Some(git_url), Some(version))) = cargo_toml
         .get("package")
