@@ -1,6 +1,6 @@
 //! [SVT-AV1] の Rust バインディング
 //!
-//! [SVT-AV1]: https://gitlab.com/AOMediaCodec/SVT-AV1
+//! [SVT-AV1]: https://github.com/AOMediaCodec/SVT-AV1
 #![deny(missing_docs)]
 
 use std::{mem::MaybeUninit, num::NonZeroUsize, sync::Mutex};
@@ -260,8 +260,8 @@ pub enum Tune {
 pub enum IntraRefreshType {
     /// Forward Key Frame Refresh (Open GOP)
     ///
-    /// CBR とは組み合わせられない (LOW_DELAY でパケット生成が入力フレーム数に
-    /// 追いつかず [`Encoder::next_frame()`] が永久ブロックするため)
+    /// CBR とは組み合わせられない (SVT-AV1 が CBR との組み合わせを
+    /// 設定エラーとして拒否するため)
     FwdkfRefresh,
     /// Key Frame Refresh (Closed GOP)
     KfRefresh,
@@ -391,6 +391,9 @@ pub struct EncoderConfig {
     pub stat_report: bool,
 
     /// デコーダー速度最適化 (0=無効, 1=中程度, 2=最大)
+    ///
+    /// SVT-AV1 v4.3.1 には実験的な 3 が定義されているが、`ENABLE_FAST_DECODE_3=ON` で
+    /// ビルドした場合のみ有効で、既定ビルドでは SVT-AV1 がエラーを返すため指定できない
     pub fast_decode: Option<u8>,
 
     /// フィルムグレインデノイズ強度 (0=無効, 1-50=強度)
@@ -485,7 +488,7 @@ pub struct EncoderConfig {
     /// 0=無効, 1=KF+最大帯域超過, 2=KF/ARF/GF のみ, 3=全フレーム (ビットレート制約に基づく), 4=プリセット依存
     pub recode_loop: Option<u32>,
 
-    /// リサイズモード (0=無効, 1=固定, 2=ランダム, 3=動的)
+    /// リサイズモード (0=無効, 1=固定, 2=ランダム, 3=動的, 4=イベントによるランダムアクセス)
     pub resize_mode: Option<u8>,
 
     /// リサイズ分母 (8-16)
@@ -515,9 +518,9 @@ pub struct EncoderConfig {
     /// デブロッキングループフィルター (0=無効, 1=有効, 2=高精度)
     pub enable_dlf_flag: Option<u8>,
 
-    /// CDEF レベル (-1=自動, 0=無効, 1-4=レベル)
+    /// CDEF レベル (-1=自動, 0=無効, 1-10=探索レベル)
     ///
-    /// -1 未満と 5 以上は SVT-AV1 がエラーを返す
+    /// -1 未満と 11 以上は SVT-AV1 がエラーを返す
     pub cdef_level: Option<i32>,
 
     /// リストレーションフィルタリング (-1=自動, 0=無効, 1=有効)
@@ -574,7 +577,7 @@ pub struct EncoderConfig {
     /// 高周波誤差バイアス (テクスチャ保持)
     pub ac_bias: Option<f64>,
 
-    /// 並列化レベル
+    /// 並列化レベル (0=コア数から自動, 1-6, 7 以上は 6 に丸められる)
     pub level_of_parallelism: Option<u32>,
 }
 
@@ -774,10 +777,9 @@ impl Encoder {
         if config.rate_control_mode == RcMode::CqpOrCrf && config.target_bit_rate > 0 {
             bad("EncoderConfig: target_bit_rate must be 0 for CRF mode")?;
         }
-        // FwdkfRefresh は hierarchical_levels が 4 に強制される (enc_handle.c の設定処理) ため、
-        // LOW_DELAY (CBR) ではパケット生成が入力フレーム数に追いつかず、
-        // svt_av1_enc_get_packet が永久ブロックする。
-        // next_frame() の早期リターン前提 (CBR では出力数 == 入力数) が破れるため禁止する
+        // FwdkfRefresh は hierarchical_levels が 4 に強制される (enc_handle.c の設定処理)。
+        // SVT-AV1 v4.3.1 はこの組み合わせを CBR では設定エラー (EB_ErrorBadParameter) として
+        // 拒否するが、crate 側で先に弾くことで SVT-AV1 のエラーログを出さずに済む
         if config.rate_control_mode == RcMode::Cbr
             && config.intra_refresh_type == Some(IntraRefreshType::FwdkfRefresh)
         {
@@ -1395,8 +1397,9 @@ impl Encoder {
     /// VBR / CRF の既定構成 (overlay なし) では、[`Encoder::finish()`] を呼ぶまで
     /// エンコード済みパケットが得られないことがある
     /// (RANDOM_ACCESS ではルックアヘッドによりパケット生成が遅延するため)。
-    /// CBR では (VBR と同様に) enable_overlays が強制無効になり ARF / overlay が生成されないため、
-    /// エンコードしたフレーム数分のパケットが順次得られる
+    /// CBR (LOW_DELAY) では SVT-AV1 が overlay を無効化する
+    /// (`enable_overlays` を true にすると設定エラーになる) ため、
+    /// ARF / overlay は生成されず、エンコードしたフレーム数分のパケットが順次得られる
     pub fn encode(&mut self, frame: &FrameData<'_>, options: &EncodeOptions) -> Result<(), Error> {
         // EOS 送信済みの場合は追加フレームを受け付けない
         if self.eos {
@@ -1529,8 +1532,9 @@ impl Encoder {
     /// VBR / CRF の既定構成 (overlay なし) では、[`Encoder::finish()`] を呼ぶまで
     /// エンコード済みパケットが得られないことがある
     /// (RANDOM_ACCESS ではルックアヘッドによりパケット生成が遅延するため)。
-    /// CBR では (VBR と同様に) enable_overlays が強制無効になり ARF / overlay が生成されないため、
-    /// エンコードしたフレーム数分のパケットが順次得られる
+    /// CBR (LOW_DELAY) では SVT-AV1 が overlay を無効化する
+    /// (`enable_overlays` を true にすると設定エラーになる) ため、
+    /// ARF / overlay は生成されず、エンコードしたフレーム数分のパケットが順次得られる
     pub fn next_frame(&mut self) -> Result<Option<EncodedFrame<'_>>, Error> {
         // EOS 送信前に全フレーム受信済みの場合は API を呼ばずに Ok(None) を返す。
         // SVT-AV1 の低遅延モード (CBR) では svt_av1_enc_get_packet が
@@ -1549,7 +1553,7 @@ impl Encoder {
         let code =
             unsafe { sys::svt_av1_enc_get_packet(self.handle.inner, &mut output, pic_send_done) };
         // パケットがまだ無い状態は正常な待機状態であり、エラーではない
-        // (EB_NoErrorFifoShutdown は v4.2.0 では戻り値に現れないが、正常系として扱う)
+        // (EB_NoErrorFifoShutdown は v4.3.1 では戻り値に現れないが、正常系として扱う)
         if code == sys::EbErrorType_EB_NoErrorEmptyQueue
             || code == sys::EbErrorType_EB_NoErrorFifoShutdown
         {
@@ -1646,7 +1650,7 @@ impl EncodedFrame<'_> {
     /// キーフレームに相当するものを判定対象とする。
     /// 判定対象はキーフレーム (`EB_AV1_KEY_PICTURE`)、イントラオンリー
     /// (`EB_AV1_INTRA_ONLY_PICTURE`)、 Forward Key (`EB_AV1_FW_KEY_PICTURE`) の 3 つ。
-    /// SVT-AV1 v4.2.0 では Forward Key はエンコード出力に現れないが、将来
+    /// SVT-AV1 v4.3.1 では Forward Key はエンコード出力に現れないが、将来
     /// 出力されるようになった場合に備えて判定対象に含めている。
     pub fn is_keyframe(&self) -> bool {
         matches!(
@@ -1742,8 +1746,7 @@ mod tests {
 
     #[test]
     fn cbr_fwdkf_refresh_rejected() {
-        // CBR と FwdkfRefresh の組み合わせは LOW_DELAY でパケット生成が
-        // 入力フレーム数に追いつかず next_frame() が永久ブロックするため、
+        // CBR と FwdkfRefresh の組み合わせは SVT-AV1 が設定エラーとして拒否するため、
         // Encoder::new でエラーを返す
         let mut config = encoder_config();
         config.rate_control_mode = RcMode::Cbr;
@@ -2134,7 +2137,7 @@ mod tests {
         }
 
         // 先頭 (pts=0) と keyint 周期 (pts=32) にキーフレームが出力される。
-        // キーフレームのピクチャタイプは v4.2.0 では Key / IntraOnly として出力される
+        // キーフレームのピクチャタイプは v4.3.1 では Key / IntraOnly として出力される
         // (Forward Key は出力されない。将来出力されるようになった場合はこの断言を更新する)。
         // 周期キーフレーム (CRA) が IntraOnly であることは、FwdkfRefresh が実際に
         // 適用されていることの確認になる
@@ -2149,7 +2152,7 @@ mod tests {
     #[test]
     fn is_keyframe_forward_key() {
         // EB_AV1_FW_KEY_PICTURE が is_keyframe() で true と判定されることを確認する
-        // (v4.2.0 では Forward Key はエンコード出力に現れないため、ヘッダを直接構築して検証する)
+        // (v4.3.1 では Forward Key はエンコード出力に現れないため、ヘッダを直接構築して検証する)
         let mut header = unsafe { std::mem::zeroed::<sys::EbBufferHeaderType>() };
         header.pic_type = sys::EbAv1PictureType_EB_AV1_FW_KEY_PICTURE;
         let frame = EncodedFrame(&mut header);

@@ -11,6 +11,12 @@
 
 ## develop
 
+- [UPDATE] SVT-AV1 を v4.2.0 から v4.3.1 に更新する
+  - @voluntas
+- [UPDATE] SVT-AV1 のソース取得を GitLab の git clone から GitHub Releases のソースアーカイブに切り替える
+  - `source-build` feature を有効にしたビルドに GitHub CLI (2.20 以降) が必要になる
+  - @voluntas
+
 ### misc
 
 - [UPDATE] `rust-toolchain.toml` の channel を MSRV (1.93) に固定し、CI も同ツールチェーンで実行する

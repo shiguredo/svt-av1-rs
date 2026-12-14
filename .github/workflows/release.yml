@@ -42,6 +42,9 @@ jobs:
     needs: github-release
     permissions:
       contents: write
+    env:
+      # source-build で SVT-AV1 のソースを取得する際の API レート制限を避ける
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -116,6 +119,9 @@ jobs:
     needs: github-release
     permissions:
       contents: write
+    env:
+      # source-build で SVT-AV1 のソースを取得する際の API レート制限を避ける
+      GH_TOKEN: ${{ github.token }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
